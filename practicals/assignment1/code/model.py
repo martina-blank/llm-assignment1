@@ -47,7 +47,30 @@ class Attention(nn.Module):
         cos/sin contain positions up to the configured maximum context.
         See assignment.md for exact shapes, scaling and mask direction.
         """
-        raise NotImplementedError("TODO 1: Attention.forward")
+        B, T, C = x.shape
+        H = self.heads
+        D = C // H
+        # 1. Project to [B, T, 3C]; split into three [B, T, C] views (q | k | v).
+        q, k, v = self.qkv(x).split(C, dim=-1)
+        # 2. Split channels into heads: [B, T, H, D] -> [B, H, T, D].
+        q = q.view(B, T, H, D).transpose(1, 2)
+        k = k.view(B, T, H, D).transpose(1, 2)
+        v = v.view(B, T, H, D).transpose(1, 2)
+        # 3. Rotary positions on queries and keys (first T rows of [context, D/2] tables).
+        q = rotate(q, cos[:T], sin[:T])
+        k = rotate(k, cos[:T], sin[:T])
+        # 4. Scaled scores [B, H, T, T]: row i = query position, column j = key position.
+        scores = q @ k.transpose(-2, -1) / math.sqrt(D)
+        # 5. Causal mask: block j > i (strictly above the diagonal).
+        future = torch.triu(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=1)
+        scores = scores.masked_fill(future, float("-inf"))
+        # 6. Softmax over keys in float32, then back to the values' dtype.
+        weights = scores.float().softmax(dim=-1).to(v.dtype)
+        # 7. Weighted sum of values: [B, H, T, T] @ [B, H, T, D] -> [B, H, T, D].
+        y = weights @ v
+        # 8. Merge heads back to [B, T, C] and project.
+        y = y.transpose(1, 2).reshape(B, T, C)
+        return self.out(y)
 
 
 class Block(nn.Module):
