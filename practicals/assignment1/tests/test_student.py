@@ -114,3 +114,30 @@ def test_block_gated_ffn_worked_example(activation, act):
     with torch.no_grad():
         out = block(x, gpt.cos, gpt.sin)
     assert torch.allclose(out, expected, atol=1e-5)
+
+
+def test_model_is_causal():
+    """Changing the token at position t must not change any logits at positions < t.
+
+    Whole model (2 layers, B=2, T=8). Weights are redrawn with std 0.3 so that a leak would
+    be large, not hidden at the 0.02 initialisation scale. Also checks that positions > t do
+    change (position t itself always changes), so a model without context cannot pass.
+    Catches: missing/reversed mask, wrong head split that mixes tokens (reshape(B,H,T,D)),
+    any other leak of future tokens, attention restricted to the diagonal (no context).
+    Misses: bugs that stay causal and keep context, e.g. masking after the
+    softmax (rows no longer sum to 1) or a wrong scale; and it says nothing about the loss.
+    """
+    torch.manual_seed(0)
+    gpt = GPT(Config(vocab_size=32, context=8, layers=2, heads=2, width=16))
+    with torch.no_grad():
+        for p in gpt.parameters():
+            p.normal_(0, 0.3)
+        ids = torch.randint(32, (2, 8))
+        logits = gpt(ids)[0]
+        for t in range(8):
+            changed = ids.clone()
+            changed[:, t] = (ids[:, t] + 1) % 32
+            new = gpt(changed)[0]
+            assert torch.allclose(new[:, :t], logits[:, :t], atol=1e-5), f"position {t} leaks backwards"
+            if t < 7:   # information must flow forward: later positions use the changed token
+                assert (new[:, t + 1:] - logits[:, t + 1:]).abs().amax() > 1e-2, f"position {t} not seen later"

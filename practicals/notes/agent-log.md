@@ -76,3 +76,41 @@ normalized (identity Jacobian path, post-norm instability) and that this is why
 GPT.forward needs a final RMSNorm. Lesson: symmetric test inputs hide symmetric bugs.
 
 **Next:** TODO 3 GPT.forward.
+
+## 2026-12-06 – TODO 3 GPT.forward
+
+**Asked:** Options for GPT.forward; whether `x @ E.T` and `F.linear(x, E)` differ in gradients.
+
+**Agent proposed / found:** The supplied evaluator computes its own loss from the returned
+logits at every position and right-pads the last window (token 0, target −100), relying on
+causality. Options: ValueError vs assert for input checks (+ optional targets-shape check,
+since transposed targets would be silently misaligned); `@ E.T` vs `F.linear` (shown to give
+identical graphs and bitwise-equal logits and gradients on CPU); flatten + cross_entropy vs
+transpose form vs manual log_softmax; returning logits as computed vs float32. Tied E gets
+sparse gradient from the lookup and dense gradient from the output softmax. Worked example
+with hand-set E (logits ±4, per-position losses 0.1046/8.1046, mean over 3 non-ignored
+targets 2.7712 vs 2.0784 if divided by 4); initial loss ≈ ln V (laptop 8.355 vs 8.318).
+`windows[:, 1:]` is non-contiguous, so `view(-1)` fails and `flatten()` is needed.
+
+**Decided and why:** ValueError plus targets-shape check (clear errors, catches silent
+misalignment); `F.linear` (no transpose to get wrong, same gradients); flatten +
+cross_entropy with ignore_index=-100 (standard, same as evaluator); return logits as
+computed (no extra [B,T,V] copy).
+
+**Result:** Implemented GPT.forward; supplied forward test passes. Added a fourth test,
+`test_model_is_causal` (I chose it because causality is the key property): changing token t
+must leave logits < t unchanged (weights redrawn with std 0.3 so leaks are visible).
+Catches reversed/missing mask and the reshape(B,H,T,D) head-split bug; misses causal bugs
+such as masking after softmax. My explanation exposed a weakness: the "something changed"
+assertion included position t itself (always changes), so a no-context model
+(diagonal-only attention) passed. Fixed to check positions > t; verified old test passes
+and new test fails on that bug.
+
+**Explain-back:** Correct on loss normalisation, flatten vs view, initial loss ≈ ln V,
+large weights in the causality test. Gaps corrected: output-side gradient reaches every
+row of E because softmax over the vocabulary gives every token p > 0 (not "rows where x is
+non-zero"); final RMSNorm fixes logit scale (σ ≈ 0.02·√C, expected initial loss
+≈ ln V + σ²/2: ~8.34 laptop, ~8.42 final); evaluator padding is safe through mask
+(real positions) plus ignore_index (padding positions).
+
+**Next:** TODO 4 make_targets.

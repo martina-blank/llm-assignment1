@@ -129,7 +129,25 @@ class GPT(nn.Module):
         Use the blocks, final RMSNorm and tied embedding/output weights.
         The caller already shifts the targets; do not shift them again.
         """
-        raise NotImplementedError("TODO 3: GPT.forward")
+        if ids.ndim != 2 or not 1 <= ids.shape[1] <= self.config.context:
+            raise ValueError(f"ids must be [B, T] with 1 <= T <= {self.config.context}, "
+                             f"got shape {tuple(ids.shape)}")
+        if targets is not None and targets.shape != ids.shape:
+            raise ValueError(f"targets shape {tuple(targets.shape)} must match ids {tuple(ids.shape)}")
+        # 1. Token IDs [B, T] -> vectors [B, T, C] (row lookup in the embedding matrix E [V, C]).
+        x = self.embedding(ids)
+        # 2. Transformer blocks (each slices the RoPE tables to T), then the final RMSNorm.
+        for block in self.blocks:
+            x = block(x, self.cos, self.sin)
+        x = self.norm(x)
+        # 3. Tied output projection: logits[b, t, v] = <x[b, t], E[v]> -> [B, T, V].
+        logits = F.linear(x, self.embedding.weight)
+        if targets is None:
+            return logits, None
+        # 4. Mean cross-entropy over targets != -100, from float32 logits.
+        #    flatten (not view): targets may be a non-contiguous slice of the token windows.
+        loss = F.cross_entropy(logits.float().flatten(0, 1), targets.flatten(), ignore_index=-100)
+        return logits, loss
 
     @torch.no_grad()
     def generate(self, ids, count, temperature=0.8, top_k=40, stop=None):
