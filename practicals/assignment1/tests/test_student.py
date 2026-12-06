@@ -6,6 +6,7 @@ Explain the expected answer and the mistake each test catches in your report.
 from pathlib import Path
 import sys
 import math
+import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
@@ -59,3 +60,57 @@ def test_attention_worked_example():
                          [1.704, 2.000, 0.667, 0.667],
                          [1.000, 1.000, 1.992, 1.993]])
     assert torch.allclose(out, full, atol=2e-3)
+
+
+def test_block_is_identity_when_output_projections_are_zero():
+    """With attn.out = down = 0 both sublayers add exactly 0, so Block(x) must equal x bitwise.
+
+    Random (default-initialised) weights everywhere else, B=2, T=5, C=16, H=2.
+    Catches: a missing residual (output 0 or only one branch), normalizing the residual
+    stream itself (post-norm or x = norm(x)). Misses: anything inside the two branches
+    (attention, gate/up, activation) because it is multiplied by zero, and in-place
+    residuals (no backward pass here).
+    """
+    torch.manual_seed(0)
+    gpt = GPT(Config(vocab_size=8, context=8, layers=1, heads=2, width=16))
+    block = gpt.blocks[0]
+    with torch.no_grad():
+        block.attn.out.weight.zero_()
+        block.down.weight.zero_()
+        x = 3 * torch.randn(2, 5, 16)
+        assert torch.equal(block(x, gpt.cos, gpt.sin), x)
+
+
+@pytest.mark.parametrize("activation, act", [
+    ("silu", lambda z: z * torch.sigmoid(z)),
+    ("gelu", lambda z: 0.5 * z * (1 + torch.erf(z / math.sqrt(2)))),   # exact (erf) GELU
+])
+def test_block_gated_ffn_worked_example(activation, act):
+    """Feed-forward branch on a hand-set example: B=1, T=4, C=4, F=64.
+
+    attn.out = 0 isolates the FFN: x1 = x, h = ffn_norm(x) = x / rms(x) (gains are 1).
+    gate copies channels 0-3 into hidden 0-3, up copies them times 2, down copies back,
+    all other hidden units are 0. Expected per channel: x + act(h) * 2h.
+    Catches: up(x) instead of up(h), activation on up instead of gate (gate != up here),
+    act(gate * up), missing ffn_norm, missing second residual, wrong activation selected,
+    tanh-approximate instead of exact GELU. Misses: attention bugs (attention output is 0).
+    """
+    gpt = GPT(Config(vocab_size=8, context=8, layers=1, heads=2, width=4, activation=activation))
+    block = gpt.blocks[0]
+    C, hidden = 4, block.gate.out_features
+    select = torch.zeros(hidden, C)
+    select[:C] = torch.eye(C)
+    with torch.no_grad():
+        block.attn.out.weight.zero_()
+        block.gate.weight.copy_(select)
+        block.up.weight.copy_(2 * select)
+        block.down.weight.copy_(select.T)
+    x = torch.tensor([[[2., 0., 0., 2.],
+                       [0., 2., 2., 0.],
+                       [2., 2., 0., 0.],
+                       [0., 0., 2., 2.]]])
+    h = x / math.sqrt(2)                      # every row has rms sqrt(2)
+    expected = x + act(h) * 2 * h             # nonzero entries: 2 + 2*sqrt2*act(sqrt2)
+    with torch.no_grad():
+        out = block(x, gpt.cos, gpt.sin)
+    assert torch.allclose(out, expected, atol=1e-5)

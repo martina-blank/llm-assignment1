@@ -41,3 +41,38 @@ test: only checks steps 4-7, depends on architecture (e.g. GQA) and device/dtype
 **Open:** I still need to explain the attention code back (questions: views vs copies,
 view+transpose vs reshape, rotate axis, no all -inf rows, where tokens mix). Not yet
 committed. Next: Block.forward.
+
+## 2026-12-05/06 – TODO 1 explain-back; TODO 2 Block.forward
+
+**Explain-back (attention):** I answered the five questions. Gaps the agent corrected:
+Linear, softmax and `self.out` also allocate memory; `transpose` swaps strides and moves
+no data; the real argument for `view` over `reshape` is that the wrong head split fails
+loudly, not memory; `rotate` pairs adjacent *channels* of one token (not adjacent tokens)
+and rotates pair i by t·θ_i with θ_i = 10000^(−2i/D) (1 rad per position only for D=2);
+only q and k are rotated because q_i·k_j then depends on j−i only; all −inf rows cannot
+occur because the diagonal is never masked. Committed TODO 1.
+
+**Asked:** Options for Block.forward.
+
+**Agent proposed:** Map of the three spec lines to modules/shapes (hidden F = 64·ceil(8C/3/64):
+384 laptop, 1408 final). Background: pre-norm keeps an identity residual path; SwiGLU
+hidden size keeps 8C² parameters. Options: activation via if/else vs dict vs getattr;
+exact vs tanh GELU; out-of-place vs in-place residual (in-place breaks autograd, shown
+with a RuntimeError); spec-mirroring lines vs nested one-liner. Worked example with
+hand-set weights (FFN = h²σ(h)), GELU comparison, and zeroed-projection identity check.
+
+**Decided and why:** if/else (only two fixed options, explicit); exact GELU now, final
+decision at Step 5; spec-mirroring lines with named intermediates (readable, norm
+computed once).
+
+**Result:** Implemented Block.forward. Tests added: zeroed `attn.out`/`down` gives the
+identity bitwise; hand-set FFN example (up = 2·gate to break the gate/up symmetry)
+checks x + act(h)·2h for silu and gelu. Mutation check: catches missing residuals,
+post-norm, up(x), missing ffn_norm, activation on up, act(gate·up), wrong/tanh GELU;
+misses in-place residual (no backward in these tests).
+
+**Explain-back (block):** Correct on all five; gap: why the stream itself is not
+normalized (identity Jacobian path, post-norm instability) and that this is why
+GPT.forward needs a final RMSNorm. Lesson: symmetric test inputs hide symmetric bugs.
+
+**Next:** TODO 3 GPT.forward.

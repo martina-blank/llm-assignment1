@@ -91,7 +91,13 @@ class Block(nn.Module):
         Use self.activation to select silu (baseline) or gelu (easy variant).
         See assignment.md for the gated feed-forward equation.
         """
-        raise NotImplementedError("TODO 2: Block.forward")
+        # Attention sublayer: pre-norm, residual added out-of-place (autograd needs the old x).
+        x = x + self.attn(self.attn_norm(x), cos, sin)
+        # Gated feed-forward sublayer on the normalized stream; activation on the gate branch.
+        h = self.ffn_norm(x)
+        g = self.gate(h)
+        g = F.silu(g) if self.activation == "silu" else F.gelu(g)
+        return x + self.down(g * self.up(h))
 
 
 class GPT(nn.Module):
