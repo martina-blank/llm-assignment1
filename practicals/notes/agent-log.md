@@ -140,3 +140,41 @@ prefix (contexts 1..T); swapped targets let the model copy a visible token (loss
 make_targets only preserves it, cross_entropy rejects int32 targets.
 
 **Next:** TODO 5 train_step.
+
+## 2026-12-06 – TODO 5 train_step; fixed-batch check; laptop run (Step 3)
+
+**Asked:** Options for train_step, then a one-update worked example.
+
+**Agent proposed / found:** Trainer uses AdamW (betas 0.9/0.95), weight decay 0.1 on
+matrices, 0 on norm gains, sets lr itself, and only checks returned values after
+optimizer.step() has already run. Options: optimizer.zero_grad() (set_to_none) vs
+model.zero_grad() vs zeros; autocast around forward only vs incl. backward; nonfinite loss:
+raise vs skip; nonfinite gradients: error_if_nonfinite=True vs manual check of the returned
+norm. Worked example (B=1, T=4, C=4, H=2, V=8, lr 0.00012 at step 0): norm 1.80 clipped by
+factor 0.5556; first Adam step moves every weight by ≈ lr·sign(g) (gain with grad 0.0004
+moved as far as E[1,0] with grad 0.80); weight decay visible with std-0.5 weights
+(−0.000127 = −0.000120 − lr·0.1·0.578); without zero_grad a second backward doubles grads.
+
+**Decided and why:** zero_grad at start; forward only inside precision_context;
+FloatingPointError for nonfinite loss before backward; manual FloatingPointError check of
+the norm before step (consistent error type, visible check). Fixed-batch check as a one-off
+run, not a sixth test.
+
+**Result:** Implemented train_step; all 10 tests pass. Rejected nonfinite loss (NaN weight)
+and inf gradient (hook); weights unchanged after the rejected step.
+Fixed-batch check (1 layer, width 16, 2 heads, context 8, two fixed 9-token sequences,
+AdamW lr 3e-3, 100 updates): loss 3.501 (step 1) → 2.999 (10) → 2.289 (25) → 1.294 (50)
+→ 0.571 (75) → 0.219 (100); ln 32 = 3.466.
+Laptop run (laptop.json, CPU, runs/laptop-baseline, 9 s): 950,912 parameters; val loss
+8.340 (step 0; predicted ≈ ln 4096 + σ²/2 = 8.344) → 7.658 (100) → 7.076 (300) → 6.847
+(500); val bpb 3.166 → 2.599; train 6.724 at step 500; grad norm > 1 only at steps 9, 119, 344.
+
+**Explain-back:** Correct on zero_grad, checks before step, clip return value, loss before
+update. Gaps corrected: step() uses p.grad, not the loss, and NaN also poisons Adam's m and
+v permanently; clipping is one global L2 norm and only scales if norm > 1 (3 of 500 laptop
+steps); after step 1 Adam's step ≈ lr·mean/rms of the gradient (signal-to-noise), still
+invariant to gradient scale; train vs val loss differ in noise (one batch vs 17k tokens),
+repeated training text (~1.1 epochs in the final run) and a one-step offset.
+
+**Next:** Decide which tests to submit (5 written, 3 required) and the bug demonstration;
+prepare final data and GSC run (Step 4); choose the modification (Step 5).

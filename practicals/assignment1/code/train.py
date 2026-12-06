@@ -1,4 +1,6 @@
 """Implement target construction and one optimizer update, then run the trainer."""
+import math
+
 import torch
 
 from helpers.infrastructure import parse_args, run_training
@@ -30,7 +32,27 @@ def train_step(model, optimizer, x, y, precision_context):
     the total norm before clipping. The supplied caller sets the learning rate.
     precision_context is a context manager, including on CPU.
     """
-    raise NotImplementedError("TODO 5: train_step")
+    # 1. Training mode; drop old gradients (backward adds into p.grad).
+    model.train()
+    optimizer.zero_grad()
+    # 2. Forward pass and loss under the requested precision (backward stays outside).
+    with precision_context:
+        _, loss = model(x, y)
+    # 3. Reject a nonfinite loss before backpropagating it.
+    loss_value = loss.item()
+    if not math.isfinite(loss_value):
+        raise FloatingPointError(f"Nonfinite training loss: {loss_value}")
+    loss.backward()
+    # 4. Clip the total gradient norm to 1.0; the returned norm is the one before clipping.
+    #    A nonfinite norm would turn every gradient (and then every weight) into NaN.
+    grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    grad_norm_value = grad_norm.item()
+    if not math.isfinite(grad_norm_value):
+        raise FloatingPointError(f"Nonfinite gradient norm: {grad_norm_value}")
+    # 5. AdamW update (the caller sets the learning rate).
+    optimizer.step()
+    # 6. Loss before the update and gradient norm before clipping, as Python floats.
+    return loss_value, grad_norm_value
 
 
 if __name__ == "__main__":
