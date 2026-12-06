@@ -114,3 +114,29 @@ non-zero"); final RMSNorm fixes logit scale (σ ≈ 0.02·√C, expected initial
 (real positions) plus ignore_index (padding positions).
 
 **Next:** TODO 4 make_targets.
+
+## 2026-12-06 – TODO 4 make_targets
+
+**Asked:** Options for make_targets.
+
+**Agent proposed / found:** The loader passes int64 windows [B, T+1] already on the device.
+Options: slicing views (no copy; x and y overlap in memory, so in-place edits of y corrupt
+x) vs independent copies (.clone()); avoid roll/unfold; optional ValueError input checks;
+do not cast dtype. Silent bugs: swapped x/y or no shift make the loss collapse (copying a
+visible token), double shift keeps loss high. Worked example B=2, T=4 showed strides,
+offsets and the aliasing (y[0,0] = -100 changed x and windows).
+
+**Decided and why:** Views with a comment about the aliasing (more intuitive); input
+validation (good style). Tests should be simple unit tests, one behaviour each.
+
+**Result:** Implemented make_targets; fifth test `test_targets_are_next_tokens` with
+explicit expected x and y. Mutation check: the supplied shape test misses swapped x/y and
+no shift; the new test catches both, plus shift-by-two and slicing the batch dim.
+Checked by hand: ValueErrors for 1-D/too short/float/bool; dtype and device (mps) preserved.
+
+**Explain-back:** Correct on all four. Refinements: each position predicts from the whole
+prefix (contexts 1..T); swapped targets let the model copy a visible token (loss towards
+~(1/T)·ln V, position 0 cannot copy); int64 is guaranteed by the loader (.astype(np.int64)),
+make_targets only preserves it, cross_entropy rejects int32 targets.
+
+**Next:** TODO 5 train_step.

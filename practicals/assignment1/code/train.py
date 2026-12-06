@@ -10,7 +10,14 @@ def make_targets(windows):
     Return two integer tensors [B, T] on the same device, preserving the
     original token order. See assignment.md for the next-token objective.
     """
-    raise NotImplementedError("TODO 4: make_targets")
+    if windows.ndim != 2 or windows.shape[1] < 2:
+        raise ValueError(f"windows must be [B, T+1] with T >= 1, got shape {tuple(windows.shape)}")
+    if windows.dtype.is_floating_point or windows.dtype.is_complex or windows.dtype == torch.bool:
+        raise ValueError(f"windows must hold integer token IDs, got dtype {windows.dtype}")
+    # Position t sees tokens 0..t and must predict token t+1.
+    # x and y are overlapping views of `windows` (no copy, same dtype and device):
+    # x[:, 1:] and y[:, :-1] are the same memory, so never modify x or y in place.
+    return windows[:, :-1], windows[:, 1:]
 
 
 def train_step(model, optimizer, x, y, precision_context):

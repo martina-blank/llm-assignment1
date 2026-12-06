@@ -11,6 +11,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
 from model import Config, GPT
+from train import make_targets
 
 torch.set_num_threads(2)
 
@@ -141,3 +142,17 @@ def test_model_is_causal():
             assert torch.allclose(new[:, :t], logits[:, :t], atol=1e-5), f"position {t} leaks backwards"
             if t < 7:   # information must flow forward: later positions use the changed token
                 assert (new[:, t + 1:] - logits[:, t + 1:]).abs().amax() > 1e-2, f"position {t} not seen later"
+
+
+def test_targets_are_next_tokens():
+    """Each target is the token that follows its input token in the window.
+
+    Windows with known values (consecutive integers) make the expected x and y explicit.
+    Catches: x and y swapped, no shift (x == y), shifting by two, slicing the batch dimension.
+    Misses: dtype/device handling and input validation (not checked here).
+    """
+    windows = torch.tensor([[0, 1, 2, 3, 4],
+                            [10, 11, 12, 13, 14]])
+    x, y = make_targets(windows)
+    assert torch.equal(x, torch.tensor([[0, 1, 2, 3], [10, 11, 12, 13]]))
+    assert torch.equal(y, torch.tensor([[1, 2, 3, 4], [11, 12, 13, 14]]))
