@@ -178,3 +178,57 @@ repeated training text (~1.1 epochs in the final run) and a one-step offset.
 
 **Next:** Decide which tests to submit (5 written, 3 required) and the bug demonstration;
 prepare final data and GSC run (Step 4); choose the modification (Step 5).
+
+## 2026-12-06 – HF submission flow; MPS benchmark; final data; laptop baseline run
+
+**Asked:** How Hugging Face is used in the assignment; whether to train the final config on
+the laptop first; whether the data can be prepared in a neutral folder.
+
+**Agent explained / found:** HF touchpoints: pinned dataset download (done), `hf auth login`
+on GSC, `submission package` (consistency checks, secret scan, manifest with SHA-256, CPU
+load check with each run's saved source), `submission upload` (new public repo,
+exist_ok=False, one commit, receipt with 40-char revision), `submission check` (anonymous
+download of that revision). Uploaded `data-meta.json`/`run.json` contain absolute paths
+and cannot be edited later (hashes).
+MPS benchmark (final.json, laptop data, 40 steps, M5 Pro 24 GB): 0.863 s/step steady
+(~3.6 TFLOP/s), peak memory 11.4 GB, step-0 val loss 8.419 (predicted ≈ 8.42).
+Estimate full run ≈ 7.3 h training + ~45 min evaluation ≈ 8 h.
+
+**Decided and why:** Prepare final data from neutral copies in /private/tmp/a1 (APFS clones,
+identical hashes; split and tokenizer unchanged) and leave out tokenizer-meta.json (option a)
+so no user path appears in meta.json; tokenizer training described in the report instead.
+Run the full baseline on the laptop as an additional rehearsal checkpoint (the graded runs
+stay on the GSC 2080 Ti).
+
+**Result:** data/a1/final prepared in 3.5 min: train 535,601 docs / 456,968,855 tokens,
+val 5,440 docs / 4,507,188 tokens (3.49 bytes/token); 500M training tokens = 1.094 epochs;
+meta.json sha256 a9cfd840…7d56d, only /private/tmp paths. Started
+runs/a1-baseline-laptop (final.json, mps, `nohup caffeinate -i`, log logs/a1-baseline-laptop.log).
+
+**Result (2026-12-07):** runs/a1-baseline-laptop finished (exit 0) after 8.08 h (29,106 s),
+step 30518, 500,006,912 tokens. Val loss 8.418 (step 0) → 4.412 (1k) → 3.739 (5k) → 3.257
+(final, also best), val bpb **1.346**. Gradient norm clipped in 90 of 30,518 steps (0.3%),
+62 of them during warmup (max norm 9.5); after step 10k median 0.43, max 1.79. No nonfinite
+values. Note: run.json records the resolved data path (contains the home folder), unlike
+data-meta.json; keep this run local, and on GSC put the data under a neutral path.
+
+## 2026-12-07 – Cleanup; packaging dry run
+
+**Asked:** Delete the benchmark run; extend the one-update example; do a local packaging
+dry run; keep interview-preparation files out of the repository.
+
+**Done:** runs/bench-final-mps deleted. Interview files (notes/interview-questions.pdf,
+build_questions_pdf.py, one_update_example.py) excluded locally via .git/info/exclude
+(not .gitignore, so nothing about them is committed). one_update_example.py now prints the
+logits with p(target) and -ln p per position (loss = their mean) and repeats the update
+with the real train_step: identical loss, grad norm and weights.
+Packaging dry run (no upload) into the session scratchpad, baseline = runs/a1-baseline-laptop,
+stand-in variant = runs/laptop-baseline: all checks passed in ~2 s (checkpoint fields,
+hashes, saved source, CPU load + generation), 42 files; packaged tests pass against both
+saved sources (6 passed each).
+
+**Found:** the package would publish run.json's resolved data path (home folder) and, for
+the old laptop run, data-meta.json paths too. The GSC run.json will contain the GSC
+data path (/cl_tmp/<username>/...).
+
+**Decided and why:** Interview preparation is personal and stays out of the repository.
