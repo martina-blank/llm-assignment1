@@ -117,19 +117,22 @@ def test_block_gated_ffn_worked_example(activation, act):
     assert torch.allclose(out, expected, atol=1e-5)
 
 
-def test_model_is_causal():
+@pytest.mark.parametrize("head_mlp_ratio", [0, 2])   # baseline and the per-head MLP variant
+def test_model_is_causal(head_mlp_ratio):
     """Changing the token at position t must not change any logits at positions < t.
 
     Whole model (2 layers, B=2, T=8). Weights are redrawn with std 0.3 so that a leak would
-    be large, not hidden at the 0.02 initialisation scale. Also checks that positions > t do
-    change (position t itself always changes), so a model without context cannot pass.
+    be large, not hidden at the 0.02 initialisation scale (this also makes the variant's
+    zero-initialised head_mlp_out nonzero, so the per-head MLP is active). Also checks that
+    positions > t do change (position t itself always changes), so a model without context
+    cannot pass. Variant: also catches a per-head MLP that mixes positions (wrong einsum axes).
     Catches: missing/reversed mask, wrong head split that mixes tokens (reshape(B,H,T,D)),
     any other leak of future tokens, attention restricted to the diagonal (no context).
     Misses: bugs that stay causal and keep context, e.g. masking after the
     softmax (rows no longer sum to 1) or a wrong scale; and it says nothing about the loss.
     """
     torch.manual_seed(0)
-    gpt = GPT(Config(vocab_size=32, context=8, layers=2, heads=2, width=16))
+    gpt = GPT(Config(vocab_size=32, context=8, layers=2, heads=2, width=16, head_mlp_ratio=head_mlp_ratio))
     with torch.no_grad():
         for p in gpt.parameters():
             p.normal_(0, 0.3)
@@ -156,3 +159,48 @@ def test_targets_are_next_tokens():
     x, y = make_targets(windows)
     assert torch.equal(x, torch.tensor([[0, 1, 2, 3], [10, 11, 12, 13]]))
     assert torch.equal(y, torch.tensor([[1, 2, 3, 4], [11, 12, 13, 14]]))
+
+
+def test_head_mlp_with_zero_output_weights_matches_baseline():
+    """With head_mlp_out = 0 the per-head MLP adds exactly 0, so the variant equals the baseline.
+
+    Both models get the same shared weights (the baseline's state_dict); head_mlp_in stays
+    random, so the branch is computed but multiplied by zero. Logits must be bitwise equal.
+    Catches: a missing residual inside the branch (y' = W2 act(W1 y) instead of y + ...), any
+    other change of the baseline path when the option is on. Misses: bugs inside the branch
+    (multiplied by zero), e.g. wrong einsum axes or activation, and placement after self.out.
+    """
+    config = dict(vocab_size=32, context=8, layers=2, heads=2, width=16)
+    torch.manual_seed(0)
+    base = GPT(Config(**config))
+    variant = GPT(Config(**config, head_mlp_ratio=2))
+    variant.load_state_dict(base.state_dict(), strict=False)    # only head_mlp_* stay as they are
+    with torch.no_grad():
+        for block in variant.blocks:
+            block.attn.head_mlp_out.zero_()
+        ids = torch.randint(32, (2, 8))
+        assert torch.equal(variant(ids)[0], base(ids)[0])
+
+
+def test_head_mlp_keeps_baseline_init_and_adds_expected_parameters():
+    """Same seed: every baseline parameter has the same initial value with head_mlp_ratio = 2,
+    and the only new parameters are W1 [H, D, rD] and W2 [H, rD, D]: 2*r*D^2*H per layer.
+
+    Config: 2 layers, width 16, 2 heads -> D = 8, r = 2: 2*2*64*2 = 512 per layer, 1024 in total.
+    Catches: drawing the new weights before or between the baseline weights (e.g. random
+    init in Attention.__init__ or creating nn.Linear layers), wrong shapes (r applied to C,
+    shared weights across heads), an added bias. Misses: everything in the forward pass.
+    """
+    config = dict(vocab_size=32, context=8, layers=2, heads=2, width=16)
+    torch.manual_seed(0)
+    base = GPT(Config(**config)).state_dict()
+    torch.manual_seed(0)
+    variant = GPT(Config(**config, head_mlp_ratio=2)).state_dict()
+    H, D, r = 2, 8, 2
+    expected_new = {f"blocks.{i}.attn.head_mlp_{part}": shape for i in range(2)
+                    for part, shape in (("in", (H, D, r * D)), ("out", (H, r * D, D)))}
+    assert {name: tuple(variant[name].shape) for name in variant.keys() - base.keys()} == expected_new
+    for name, value in base.items():
+        assert torch.equal(variant[name], value), f"{name} changed"
+    added = sum(v.numel() for v in variant.values()) - sum(v.numel() for v in base.values())
+    assert added == 2 * (2 * r * D * D * H)

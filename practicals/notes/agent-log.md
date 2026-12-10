@@ -237,3 +237,41 @@ data path (/cl_tmp/<username>/...).
 
 Repository setup, Step 1 concepts, compute estimates, GSC logistics and the ablation
 discussion took place in a separate claude.ai chat. Summary: notes/chat-claude-ai.md.
+
+## 2026-12-10 – Step 5 ablation: per-head MLP (head_mlp_ratio)
+
+**Asked:** Implement the per-head MLP decided in the planning chat (o' = o + W2_h act(W1_h o),
+D → rD → D, r = 2, W2 = 0 at init, Config field head_mlp_ratio, default 0 = baseline);
+explain the options first. Granted a CLAUDE.md exception for the minimal pass-through in
+helpers/infrastructure.py (recorded in CLAUDE.md).
+
+**Agent explained:** placement between `weights @ v` and the head merge (before: acts on
+single values; after self.out: no longer per head); einsum and broadcasting `@` give the
+same result; with W2 = 0 the output is bitwise unchanged, W2 learns from step 1, W1 gets
+exactly zero gradient at step 1 (W1 must not also be zero, act(0) = 0); 3-D weights fall
+into the trainer's weight-decay group (ndim ≥ 2); new weights are created with torch.zeros
+(no random draws) and W1 is drawn after the baseline init, so the baseline weights are
+identical; extra parameters 2·r·D²·H per layer; extra activations ≈ 1.3 GB (final config).
+Worked example (B=1, T=4, C=4, H=2, r=2): head outputs from the attention example; head 0
+gets z·tanh(z/2), head 1 (W2 = 0) unchanged; per position only.
+
+**Decided and why:** einsum (the shared head index is explicit); W1 drawn from the global
+generator after the existing init (no extra state, depends on --seed like everything else);
+W1 std 0.02 (consistent); names head_mlp_in/head_mlp_out; activation selected inline in
+Attention. GSC baseline runtime 16,598 s (4.61 h) against the 6 h job limit.
+
+**Implemented:** Config.head_mlp_ratio (≥ 0 check); Attention.__init__/forward step 7b;
+GPT.__init__ draws head_mlp_in last; infrastructure.py DEFAULTS + Config key tuple
+(CLI flag --head-mlp-ratio). Tests: test_model_is_causal parametrized over ratio 0 and 2;
+test_head_mlp_with_zero_output_weights_matches_baseline;
+test_head_mlp_keeps_baseline_init_and_adds_expected_parameters. 13 passed. Mutations:
+missing residual → zero-W2 test fails; branch reads mirrored positions (flip over T) →
+causal[2] fails; random init in Attention.__init__ and weights shared across heads →
+init/parameter test fails.
+
+**Results:** Laptop config, CPU, 4 threads. New code with ratio 0 reproduces the old
+laptop-baseline bit for bit at every step. Variant: 983,680 vs 950,912 parameters (+3.4 %);
+step-1 loss identical, grad norm differs in the 6th digit (W2 gradient in the global
+norm), losses differ from step 2. Val loss at 500: 6.8299 vs 6.8466 (bpb 2.5922 vs
+2.5986); 8.5 s vs 8.0 s. Final config: 28,844,544 vs 27,795,968 parameters (+3.8 %); MPS
+0.90 vs 0.86 s/step (+4.7 %), driver memory +1.0 GiB. GSC estimate ≈ 4.8 h.

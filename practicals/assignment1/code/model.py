@@ -21,10 +21,13 @@ class Config:
     heads: int = 4
     width: int = 128
     activation: str = "silu"
+    head_mlp_ratio: int = 0     # ablation: per-head MLP hidden size r*D; 0 = off (baseline)
 
     def __post_init__(self):
         if min(self.vocab_size, self.context, self.layers, self.heads, self.width) < 1:
             raise ValueError("All model dimensions must be positive")
+        if self.head_mlp_ratio < 0:
+            raise ValueError("head_mlp_ratio must be >= 0 (0 disables the per-head MLP)")
         if self.width % self.heads or (self.width // self.heads) % 2:
             raise ValueError("width must divide into heads with even head dimensions for RoPE")
         if self.activation not in ("silu", "gelu"):
@@ -37,6 +40,15 @@ class Attention(nn.Module):
         self.heads = config.heads
         self.qkv = nn.Linear(config.width, 3 * config.width, bias=False)
         self.out = nn.Linear(config.width, config.width, bias=False)
+        self.activation = config.activation
+        self.head_mlp_ratio = config.head_mlp_ratio
+        if config.head_mlp_ratio:
+            # Ablation: per-head MLP D -> r*D -> D, weights [H, D, r*D] and [H, r*D, D] (x @ W).
+            # torch.zeros draws no random numbers, so the baseline weights keep their draws;
+            # GPT.__init__ fills head_mlp_in last. head_mlp_out stays 0: the branch starts as identity.
+            head_dim, hidden = config.width // config.heads, config.head_mlp_ratio * config.width // config.heads
+            self.head_mlp_in = nn.Parameter(torch.zeros(config.heads, head_dim, hidden))
+            self.head_mlp_out = nn.Parameter(torch.zeros(config.heads, hidden, head_dim))
 
     def forward(self, x, cos, sin):
         """TODO 1: causal attention. x is [B, T, C]; return [B, T, C].
@@ -68,6 +80,12 @@ class Attention(nn.Module):
         weights = scores.float().softmax(dim=-1).to(v.dtype)
         # 7. Weighted sum of values: [B, H, T, T] @ [B, H, T, D] -> [B, H, T, D].
         y = weights @ v
+        # 7b. Ablation (head_mlp_ratio > 0): per-head MLP with residual, per position (no mixing
+        #     across T): y' = y + W2_h act(W1_h y). The h index is shared, not summed: own weights per head.
+        if self.head_mlp_ratio:
+            hidden = torch.einsum("bhtd,hdf->bhtf", y, self.head_mlp_in)
+            hidden = F.silu(hidden) if self.activation == "silu" else F.gelu(hidden)
+            y = y + torch.einsum("bhtf,hfd->bhtd", hidden, self.head_mlp_out)
         # 8. Merge heads back to [B, T, C] and project.
         y = y.transpose(1, 2).reshape(B, T, C)
         return self.out(y)
@@ -119,6 +137,11 @@ class GPT(nn.Module):
         for block in self.blocks:
             for projection in (block.attn.out, block.down):
                 nn.init.normal_(projection.weight, std=0.02 / math.sqrt(2 * config.layers))
+        # Ablation weights are drawn last, so every baseline weight above gets the same values
+        # as without the per-head MLP (same seed). head_mlp_out stays zero.
+        if config.head_mlp_ratio:
+            for block in self.blocks:
+                nn.init.normal_(block.attn.head_mlp_in, std=0.02)
 
     def forward(self, ids, targets=None):
         """TODO 3: token IDs -> logits and optional next-token loss.
