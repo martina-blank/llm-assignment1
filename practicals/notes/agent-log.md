@@ -232,3 +232,8 @@ the old laptop run, data-meta.json paths too. The GSC run.json will contain the 
 data path (/cl_tmp/<username>/...).
 
 **Decided and why:** Interview preparation is personal and stays out of the repository.
+
+## 2026-11-21 – 2026-12-10 – Planning chat (claude.ai)
+
+Repository setup, Step 1 concepts, compute estimates, GSC logistics and the ablation
+discussion took place in a separate claude.ai chat. Summary: notes/chat-claude-ai.md.
