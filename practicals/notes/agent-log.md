@@ -275,3 +275,54 @@ step-1 loss identical, grad norm differs in the 6th digit (W2 gradient in the gl
 norm), losses differ from step 2. Val loss at 500: 6.8299 vs 6.8466 (bpb 2.5922 vs
 2.5986); 8.5 s vs 8.0 s. Final config: 28,844,544 vs 27,795,968 parameters (+3.8 %); MPS
 0.90 vs 0.86 s/step (+4.7 %), driver memory +1.0 GiB. GSC estimate ≈ 4.8 h.
+
+**Result (2026-12-11), full variant run on the laptop:** runs/a1-variant-laptop (final.json,
+--head-mlp-ratio 2, mps) finished (exit 0) after 8.58 h (base 8.08 h, +6 %), step 30518,
+500,006,912 tokens. Best = final step: val loss 3.2438 vs 3.2567, val bpb **1.3406 vs
+1.3460 (−0.0053)**. Gap: −0.006 bpb at 1k, ≈ 0 at 2k–3k, then consistently negative and
+growing to ≈ −0.005 from 20k on. Clipping 90 steps in both; median grad norm after 10k
+0.416 vs 0.43. Caveats: one seed per model; +3.8 % parameters, and a rough Kaplan-style
+estimate (L ∝ N^−0.076, non-embedding +4.1 %) would attribute ≈ −0.01 nats to size alone,
+so the effect beyond parameter count is uncertain.
+
+## 2026-12-11 – GSC results: baseline vs per-head MLP
+
+**GSC runs (RTX 2080 Ti, float32), both complete (step 30518, 500,006,912 tokens):**
+baseline best val loss 3.2535, bpb **1.3446**, 4.61 h, 27,795,968 parameters, 89 clipped steps;
+variant (head_mlp_ratio 2) val loss 3.2447, bpb **1.3410 (−0.0036)**, 4.71 h (+2.1 %),
+28,844,544 parameters (+3.8 %), 88 clipped steps. Best checkpoint = final step in both.
+Step-0 val loss identical (8.417504107530046), as designed. Gap ≈ 0 around 2k–3k steps,
+negative at every evaluation from 5k on, ≈ −0.0036 from 20k on.
+Laptop pair (MPS): −0.0053. Same model across devices differs by 0.0013 (baseline) and
+0.0004 (variant) bpb: hardware nondeterminism alone, same init and data order (not seed
+noise). comparison.png made with `tools.py plot-runs`; at full scale the curves overlap.
+Difference plot: comparison-difference.png (Δ val bpb, variant − baseline, over training
+tokens, GSC and laptop pairs), made by plot_difference.py (command in its docstring).
+Both pairs: dip at 16M tokens, ≈ 0 at 33–66M, then below 0 from ≈ 80M tokens on.
+
+## 2026-12-11 – Test selection and bug demonstration
+
+**Asked:** Are 7 tests with Catches/Misses comments sufficient? Are the tests uploaded?
+
+**Agent explained:** The tests meet the requirements (beyond the supplied shape/finite/runs
+checks), but the bug demonstration and explanations were missing. The assignment asks for
+three tests. test_student.py IS uploaded to Hugging Face (package tests/, hashed in
+the manifest): tests can change after training (not part of the run source hashes),
+but must be final before packaging so HF and GitHub agree.
+
+**Decided:** Graded tests: test_model_is_causal (ratio 0 and 2),
+test_targets_are_next_tokens, test_head_mlp_keeps_baseline_init_and_adds_expected_parameters.
+Bug demonstration: reversed causal mask.
+
+**Done:** assignment1/bug-demo/ with bug.diff (triu(diagonal=1) → tril(diagonal=-1)),
+test-fail.txt (2 failed: "position 0 not seen later") and test-pass.txt (2 passed);
+model.py restored byte-identical to the commit. Targets test mutations verified (swap, no
+shift, shift by two, batch slicing: all caught). assignment1/tests/EXPLANATIONS.md:
+behaviour, input, expected result, bugs caught, missed, for each of the three, plus the
+demo and the four additional tests. Full suite: 13 passed.
+Follow-up: removed test_block_is_identity_when_output_projections_are_zero and
+test_block_gated_ffn_worked_example (user's choice). EXPLANATIONS.md now also explains the
+two additional tests (attention worked example; zero-W2 identity). Attention example
+mutations: head split, merge, reversed mask, diagonal masked, sqrt(C), softmax axis, RoPE
+missing, RoPE on v all caught; q/k swap and skipped self.out missed (docstring updated).
+Bug-demo outputs regenerated against the final test file. Suite: 10 passed.

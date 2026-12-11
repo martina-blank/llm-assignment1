@@ -1,0 +1,13 @@
+diff --git a/assignment1/code/model.py b/assignment1/code/model.py
+index 430e1a5..a7ed90f 100644
+--- a/assignment1/code/model.py
++++ b/assignment1/code/model.py
+@@ -74,7 +74,7 @@ class Attention(nn.Module):
+         # 4. Scaled scores [B, H, T, T]: row i = query position, column j = key position.
+         scores = q @ k.transpose(-2, -1) / math.sqrt(D)
+         # 5. Causal mask: block j > i (strictly above the diagonal).
+-        future = torch.triu(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=1)
++        future = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=-1)
+         scores = scores.masked_fill(future, float("-inf"))
+         # 6. Softmax over keys in float32, then back to the values' dtype.
+         weights = scores.float().softmax(dim=-1).to(v.dtype)

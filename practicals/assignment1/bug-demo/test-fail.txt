@@ -1,0 +1,24 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+___________________________ test_model_is_causal[0] ____________________________
+assignment1/tests/test_student.py:94: in test_model_is_causal
+    assert (new[:, t + 1:] - logits[:, t + 1:]).abs().amax() > 1e-2, f"position {t} not seen later"
+E   AssertionError: position 0 not seen later
+E   assert tensor(0.) > 0.01
+E    +  where tensor(0.) = <built-in method amax of Tensor object at 0x10e75b4d0>()
+E    +    where <built-in method amax of Tensor object at 0x10e75b4d0> = tensor([[[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0....., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0., 0., 0., 0., 0., 0., 0., 0.]]]).amax
+E    +      where tensor([[[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0....., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0., 0., 0., 0., 0., 0., 0., 0.]]]) = <built-in method abs of Tensor object at 0x10e75b5c0>()
+E    +        where <built-in method abs of Tensor object at 0x10e75b5c0> = (tensor([[[ 0.3993,  0.0309,  0.2853,  0.0837, -0.0526,  0.0942,  0.1487,\n           0.2129, -0.0211, -0.4371, -0.1752,...        -0.0085, -0.2313,  0.1530,  0.3471,  0.0170, -0.3978,  0.5910,\n          -0.0750, -0.1608,  0.1721, -0.2548]]]) - tensor([[[ 0.3993,  0.0309,  0.2853,  0.0837, -0.0526,  0.0942,  0.1487,\n           0.2129, -0.0211, -0.4371, -0.1752,...        -0.0085, -0.2313,  0.1530,  0.3471,  0.0170, -0.3978,  0.5910,\n          -0.0750, -0.1608,  0.1721, -0.2548]]])).abs
+___________________________ test_model_is_causal[2] ____________________________
+assignment1/tests/test_student.py:94: in test_model_is_causal
+    assert (new[:, t + 1:] - logits[:, t + 1:]).abs().amax() > 1e-2, f"position {t} not seen later"
+E   AssertionError: position 0 not seen later
+E   assert tensor(0.) > 0.01
+E    +  where tensor(0.) = <built-in method amax of Tensor object at 0x10e7712c0>()
+E    +    where <built-in method amax of Tensor object at 0x10e7712c0> = tensor([[[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0....., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0., 0., 0., 0., 0., 0., 0., 0.]]]).amax
+E    +      where tensor([[[0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0....., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n          0., 0., 0., 0., 0., 0., 0., 0., 0.]]]) = <built-in method abs of Tensor object at 0x10e771400>()
+E    +        where <built-in method abs of Tensor object at 0x10e771400> = (tensor([[[ 2.0953e-01, -5.4657e-02, -3.4917e-01,  1.1763e-01, -9.7860e-02,\n          -1.6490e-01,  3.2701e-01,  3.8958...e-01,\n           1.7729e-01, -1.1490e+00, -6.1006e-01, -1.3379e+00, -5.7559e-01,\n           1.0570e-02, -8.8658e-01]]]) - tensor([[[ 2.0953e-01, -5.4657e-02, -3.4917e-01,  1.1763e-01, -9.7860e-02,\n          -1.6490e-01,  3.2701e-01,  3.8958...e-01,\n           1.7729e-01, -1.1490e+00, -6.1006e-01, -1.3379e+00, -5.7559e-01,\n           1.0570e-02, -8.8658e-01]]])).abs
+=========================== short test summary info ============================
+FAILED assignment1/tests/test_student.py::test_model_is_causal[0] - Assertion...
+FAILED assignment1/tests/test_student.py::test_model_is_causal[2] - Assertion...
+2 failed in 0.38s
