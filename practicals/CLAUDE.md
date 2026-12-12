@@ -27,5 +27,5 @@ comfortable with linear algebra and Python, new to PyTorch internals.
 - Keep the data split and tokenizer in data/a1/ fixed; never regenerate them.
 - Do not commit data/, runs/, .venv/ or checkpoints. Suggest a commit message after each
   completed component, but let me run the commit.
-- After each session, append a short entry to notes/agent-log.md: date, component,
+- After each session, append a short entry to assignment1/notes/agent-log.md: date, component,
   what I asked, what the agent proposed, what I decided and why. (Needed for the report.)

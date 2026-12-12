@@ -326,3 +326,76 @@ two additional tests (attention worked example; zero-W2 identity). Attention exa
 mutations: head split, merge, reversed mask, diagonal masked, sqrt(C), softmax axis, RoPE
 missing, RoPE on v all caught; q/k swap and skipped self.out missed (docstring updated).
 Bug-demo outputs regenerated against the final test file. Suite: 10 passed.
+
+## 2026-12-11 – Packaging and upload (on GSC)
+
+**Asked:** What the package contains; how Hugging Face and GitHub are linked (GitHub
+rename to llm-assignment); whether commits after the upload are allowed.
+
+**Agent explained:** The package holds both runs (best.pt with 7 fields, run.json,
+data-meta.json, tokenizer, metrics, environment, saved source), test_student.py, README and
+manifest; the GSC username appears in the paths in run.json/data-meta.json. No technical
+link to GitHub: manifest records the GSC checkout commit; GitHub holds the receipt and the
+link. A GitHub rename is harmless (do it before emailing); the manifest commit must be
+pushed and history not rewritten; after the upload, change docs/report freely but not the
+packaged code or tests.
+
+**Done (by me on GSC):** git pull, commit of the prepare sbatch files, package, upload.
+Receipt assignment1/a1-receipt.json: repo martina-blank/llm-assignment1, revision
+9cb2710e2b54bbcb8ba64adbfb1b9e1e15b00517, manifest sha256 e02f8057…680d8e (fields checked).
+README drafted (repository root): HF link + full revision, results table, layout, commands
+to reproduce (data, tests, laptop, GSC, plots, using the uploaded models). Report path left
+as a placeholder. `submission check` passed on GSC (run by me).
+
+## 2026-12-11 – Report skeleton
+
+**Asked:** File format for the report; then a LaTeX skeleton.
+**Agent proposed:** LaTeX → PDF (page limit checkable, pdflatex installed, source in git),
+vector figures. **Decided:** yes.
+**Done:** practicals/report/: report.tex (sections: data and tokenizer, model and training,
+modification, results with table and two figures, agent use and sources), comparison.pdf
+(supplied plot-runs) and comparison-difference.pdf (plot_difference.py), .gitignore for
+LaTeX build files. Factual parts drafted; split rationale, expected effect, conclusion,
+agent use and name left as red TODO boxes with hints (\TODOfalse hides them). Compiles to
+2 pages with about a quarter page free.
+
+## 2026-12-12 – Report table; wrap-up
+
+**Asked:** Add the two full MacBook runs to the results table (nothing else); list what is
+still open.
+**Done:** Two rows (bpb 1.3460 / 1.3406, 8.08 h / 8.58 h, M5 Pro MPS); caption adapted to
+four runs, bold = better model per device. The 3-page overflow at that point came from the
+restructured text, not the rows (checked without them); I finished the report myself:
+2 pages, no TODOs.
+
+## 2026-12-12 – Per-head MLP explain-back
+
+**My answers (summary):** (1) zero W2 starts the variant as the baseline function;
+(2) einsum: named indices, d is summed, result b,h,t,f; (3) chain rule for
+o' = o + W2 act(W1 o): dL/dW1 ∝ W2 → 0 at step 1, dL/dW2 ∝ act(W1 o) ≠ 0; Adam moments zero,
+so no W1 update in step 1; W1 learns from step 2; W1 = W2 = 0 would never move
+(silu(0) = 0); (4) step-1 loss identical because the function is identical; (5) the
+zero-W2 test misses the position flip because the branch is multiplied by 0;
+test_model_is_causal[2] catches it because all weights (incl. W2) are redrawn.
+**Gaps pointed out:** (1) the question was about drawing W1 inside Attention.__init__: it
+shifts the random stream, so all baseline weights differ (caught by the init test);
+W2 moves at step 1 regardless, not "only if it improves the loss". (2) Indices kept in
+the output (h) are not summed: per-head weights; "df" without h would share them.
+(3) Shapes: dL/dW1 = [act'(α) ⊙ (W2ᵀ g)] oᵀ; decoupled weight decay still shrinks W1 by
+(1 − lr·λ) in step 1. (4) Grad norm differs at step 1: one global norm, W2's gradient adds
+to identical shared gradients; losses separate from step 2 because W2 ≠ 0.
+(5) Leak direction: position T−1−t reads position t; only the ratio-2 case can catch it.
+
+README: report placeholder replaced by practicals/report/report.pdf (+ .tex); plot section updated to the relabelled plot_difference.py (MacBook pair, "ablation minus baseline") and the PDF outputs used in the report.
+
+## 2026-12-12 – Repository restructuring
+
+Moved notes/ → assignment1/notes/, prepare-final.sbatch, prepare-encode.sbatch and
+plot_difference.py → assignment1/ (gpu-check.sbatch stays, setup.md refers to it). The
+sbatch scripts use paths relative to the submit directory, so they still work when
+submitted from practicals/ (`sbatch assignment1/prepare-final.sbatch`). Updated: README
+(layout, data and plot commands), CLAUDE.md (log path), .git/info/exclude (interview files
+stay local), sys.path in notes/one_update_example.py, usage line in plot_difference.py.
+The report still names notes/agent-log.md (left unchanged as instructed).
+Report: notes paths updated to assignment1/notes/ (line 172); recompiled, still 2 pages, no overfull boxes.
+Moved report/ → assignment1/report/ (compiles unchanged, 2 pages). PNG plots had been deleted by me; README now links the PDFs in assignment1/report/ and the plot commands write there. plot_difference.py usage line updated.

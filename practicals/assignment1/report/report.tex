@@ -1,0 +1,181 @@
+\documentclass[10pt,a4paper]{scrarticle}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage[a4paper,left=1.8cm,right=1.8cm,top=1.5cm,bottom=1.8cm]{geometry}  % replaces margin=2cm
+
+% headings: smaller and less space around them
+\RedeclareSectionCommand[beforeskip=6pt plus 2pt,afterskip=3pt,font=\large\bfseries]{section}
+\RedeclareSectionCommand[beforeskip=4pt plus 2pt,afterskip=2pt,font=\normalsize\bfseries]{subsection}
+
+% captions: small, bold label
+\setkomafont{caption}{\small}
+\setkomafont{captionlabel}{\bfseries}
+
+% less space around floats and equations
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{2pt}
+\AtBeginDocument{\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}}
+
+\title{Fundamentals of LLMs - Assignment 1:\\ A small language model and a per-head MLP ablation}
+\author{Martina Blank}
+\date{December 2026}
+
+\begin{document}
+\begin{center}
+  {\usekomafont{title}\LARGE Fundamentals of LLMs -- Assignment 1:\\
+   A small language model and a per-head MLP ablation\par}
+  \vspace{4pt}
+  {\usekomafont{author}Martina Blank}\quad$\cdot$\quad{\usekomafont{date}December 2026}
+\end{center}
+\vspace{-2pt}
+
+%\maketitle
+%\vspace{-1.2cm}
+
+% Training and validation loss plots comparing the two runs.
+% A table of vocabulary size, parameter count, total trained tokens, best validation bits per byte, full-run runtime and device for each model.
+% Validation fraction, split seed and resulting document counts; two sentences explaining your choice of validation size.
+% Expected effect of the modification, results and conclusion.
+% A brief account of agent use and sources.
+% ---------------------------------------------------------------------------
+\section{Baseline model and ablation}
+\subsection{Model description}
+Both tested models are decoder-only transformers with 8 blocks, width $C=512$, 8 attention heads
+(head dimension $D=64$) and context 512. Each block uses pre-RMSNorm, causal multi-head
+attention with rotary positions, and a SwiGLU feed-forward layer with hidden size 1408.
+The input embedding and the output projection share their weights. Training uses AdamW
+($\beta=(0.9,0.95)$, weight decay 0.1 on matrices only), a peak learning rate of
+$10^{-3}$ with 500 warm-up steps and cosine decay to $10^{-4}$, gradient-norm clipping at
+1.0, and batches of $32\times512$ tokens for 30{,}518 updates. 
+
+\subsection{Ablation: per-head MLP}
+In the baseline, the attention output of head $h$ at position $t$,
+$o_{h,t}=\sum_{s\le t} a_{h,ts}\,v_{h,s}\in\mathbb{R}^D$, enters the output projection
+$W_O$ directly. The whole value path is linear. The ablation adds a small residual MLP to
+each head, applied at each position separately (so causality is preserved), before the
+heads are merged:
+\begin{equation}
+  o'_{h,t} = o_{h,t} + W^{(2)}_h\,\mathrm{SiLU}\!\left(W^{(1)}_h\,o_{h,t}\right),
+  \qquad W^{(1)}_h\in\mathbb{R}^{rD\times D},\quad W^{(2)}_h\in\mathbb{R}^{D\times rD},\quad r=2 .
+\end{equation}
+Each head has its own weights. $W^{(2)}$ starts at zero, so the ablation initially computes
+exactly the baseline function. $W^{(1)}\sim\mathcal{N}(0,0.02^2)$ is drawn after all
+baseline weights, so every shared parameter has the same initial value in both runs. The
+change adds $2rD^2H=131{,}072$ parameters per block, 1{,}048{,}576 in total (+3.8\,\%). 
+For the training, the new parameters are subjected 
+to the same weight decay as the other matrices in the model.
+The idea is backed by the observation of Qiu et al.~\cite{qiu2025} that a head-specific
+nonlinearity (a sigmoid gate) after the attention-weighted sum improves language models,
+while the same gate after $W_O$ does not. 
+
+A slight improvement can be expected for the ablation for two reasons: First, the 
+introduction of an MLP with nonlinear activation refines the results for each attention head before merging; 
+Second, the ablation carries more parameters than the baseline model, 
+which generally increases the expressivity.
+
+\subsection{Training and validation data}
+Both the baseline model and the ablation were trained and validated on identical data (dataset provided with the assignment; 
+English web text from FineWeb, dataset revision \texttt{9624da98}). Whole documents were split into training and validation sets with
+validation fraction $0.01$ and split seed $0$: 535{,}601 training and 5{,}440 validation
+documents (541{,}041 in total, no duplicates, disjoint sets). A byte-pair-encoding
+tokenizer with 4{,}096 tokens was trained on a sample of up to 32\,MiB of the training
+split. Encoded, the training split has 456{,}968{,}855 tokens and the validation split
+4{,}507{,}188 tokens (15.7\,MB of text, 3.49 bytes per token). The training budget of
+500{,}006{,}912 tokens is therefore about 1.09 epochs.
+
+The validation fraction of 1\,\% reduces the training data only slightly, yet suffices
+to distinguish the models: because both are evaluated on the same validation documents,
+the main source of noise, the variation between documents, largely cancels in the paired 
+difference of the models' validation losses, which therefore has a much lower variance than each model's individual loss
+(see Section~\ref{sec:results}). This, however, does not cover the variation between training
+runs, which would require a dedicated study with several seeds and is beyond the scope
+of this assignment.
+
+\section{Results}
+\label{sec:results}
+Both models were trained two times on different hardware: One training run on one 
+NVIDIA RTX 2080 Ti (GSC) and one on an Apple M5 Pro (MPS) (MacBook). All training runs 
+used seed 0 and the same data order, in float32.
+All runs start from the same validation loss (8.4175 nats), as designed. The ablation reaches a
+best validation loss of 3.2447 instead of 3.2535 nats per token, and 1.3410 instead of
+1.3446 bits per byte ($-0.0036$ bits per byte); Fig. \ref{fig:comparison} shows the losses for the GSC runs.
+
+After an early lead at 1k, the runs are about equal between 2k and 4k.
+From 5k updates on, the ablation is better at every evaluation, and the gap is about
+$-0.0036$ bits per byte from 20k updates on (Fig.~\ref{fig:difference}). The MacBook runs show the same
+pattern, ending at $-0.0053$ bits per byte. For the same model, the GSC and MacBook results differ by only
+0.0013 (baseline) and 0.0004 (ablation) bits per byte. This is the effect of hardware
+nondeterminism alone, not of a different seed. Training was equally stable (89 and 88
+clipped updates on GSC), and the ablation took 2.1\,\% longer on GSC, and 6.1\,\% on the MacBook.
+Note that the models uploaded
+to Hugging Face are the ones from the GSC runs.
+
+\begin{table}[h]
+  \caption{GSC runs: one NVIDIA RTX 2080 Ti. MacBook runs: Apple M5 Pro (MPS). All runs: float32, seed 0, 30{,}518 updates. Runtime is the training time
+including all evaluations. The best checkpoint is the final step in all runs. Bold: the better model on each device.}
+\label{tab:results}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrl}
+\toprule
+Model & Vocabulary & Parameters & Training tokens & Best val.\ bits/byte & Runtime & Device \\
+\midrule
+Baseline              & 4{,}096 & 27{,}795{,}968 & 500{,}006{,}912 & 1.3446 & 4.61\,h & RTX 2080 Ti \\
+Per-head MLP, $r=2$   & 4{,}096 & 28{,}844{,}544 & 500{,}006{,}912 & \textbf{1.3410} & 4.71\,h & RTX 2080 Ti \\
+\midrule
+Baseline              & 4{,}096 & 27{,}795{,}968 & 500{,}006{,}912 & 1.3460 & 8.08\,h & M5 Pro (MPS) \\
+Per-head MLP, $r=2$   & 4{,}096 & 28{,}844{,}544 & 500{,}006{,}912 & \textbf{1.3406} & 8.58\,h & M5 Pro (MPS) \\
+\bottomrule
+\end{tabular} 
+\end{table}
+
+Across the two types of hardware investigated, the ablation consistently shows slightly 
+lower validation loss. The differences evaluated during the training runs 
+are shown in Fig. \ref{fig:difference}; the standard error of
+the difference is about $1.5\times10^{-4}$~bits per byte for the runs on both 
+types of hardware, compared with about
+$1.6\times10^{-3}$ for each model's score alone, which can be estimated from the
+per-batch training losses of both runs (which have identical batches), scaled to the
+size of the validation set. Thus, the difference is far larger than the validation sampling error 
+and has the same sign on both devices, so the ablation is very likely better for this setup; seed variation was not measured.
+Whether this is only 
+due to the increased parameter count or the different architecture needs a separate investigation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{comparison.pdf}
+\caption{Training loss, validation loss, validation bits per byte and gradient norm
+before clipping, for the baseline and the per-head MLP (GSC runs).}
+\label{fig:comparison}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{comparison-difference.pdf}
+\caption{Difference in validation bits per byte, ablation minus baseline (below zero: the
+ablation is better). Blue: the GSC runs. Orange: MacBook runs.}
+\label{fig:difference}
+\end{figure}
+
+\section{Agent use and sources}
+Two types of AI assistance were used during this assignment: A chat assistant (Claude Opus 5.5) was used to 
+assist during setup and for explanations regarding attention and the tokenizer, as well as for assisting the analysis of the 
+differences between the baseline and the ablation. Also, the final checkup of the report was assisted. A coding agent (Claude Opus 5.5, used in the framework of Visual Studio Code)
+was used to explain options and guide through the implementation based on my decisions, as well as drafting the tests and providing 
+worked examples. Also, an initial draft of the report and \texttt{README.md} were generated. Agent use is documented in the repository 
+(\texttt{assignment1/notes/agent-log.md}, \texttt{assignment1/notes/chat-claude-ai.md}). Note that no AI assistance was involved in generating the idea for the ablation. 
+The design details (residual form, zero initialisation, expansion factor) and the reference to Qiu et al. were developed with the chat assistant.
+
+\begin{thebibliography}{9}
+\small
+\bibitem{qiu2025} Z.~Qiu et al., \emph{Gated Attention for Large Language Models},
+NeurIPS 2025, arXiv:2505.06708.
+\end{thebibliography}
+
+\end{document}

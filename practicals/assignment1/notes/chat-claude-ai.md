@@ -130,3 +130,114 @@ final. Check GPU memory and time with a ~300-step GSC test run.
 for all students; trained weights still differ (floating-point order, CUDA
 nondeterminism), so bit-identical trained checkpoints suggest copying. Expect Mac and GSC
 baselines to be very close but not identical.
+
+## 2026-12-10 – Implementation prompt for the ablation
+
+**Decided:** per-head MLP with r = 2, as above. Implementation in Claude Code.
+
+**Agent provided:** a Claude Code prompt with the design (o' = o + W2_h · act(W1_h · o),
+weights [H, D, rD] / [H, rD, D], act = config.activation, W2 zero-initialised, new Config
+field `head_mlp_ratio`, default 0 = baseline) and constraints (identical initial values
+for all shared parameters; baseline unchanged when off). It found that a new model field
+has to pass through `helpers/infrastructure.py` (DEFAULTS, and the key tuple used to build
+Config), so the prompt granted a narrow exception to the CLAUDE.md "no helper changes"
+rule for exactly that. Explained the gradient flow with zero-initialised W2: at the first
+step W1 gets no gradient, W2 does (as with LoRA's zero-initialised B matrix).
+Implementation, tests and runs: see agent-log.md.
+
+## 2026-12-12 – Paired comparison after training
+
+**Asked:** Is the comparison more precise when differences are taken per document and
+averaged afterwards? Can this still be done after training?
+
+**Agent explained:** the mean of the differences equals the difference of the means, so
+the measured difference does not change; pairing changes its uncertainty (standard error).
+It can be done after training from best.pt and val.bin, with the evaluator's windowing
+(non-overlapping 512-token windows, `evaluate()` in infrastructure.py), per-token losses
+assigned to documents via EOT positions, and a bootstrap over documents. Proposed a Claude
+Code prompt for `notes/paired_eval.py` (optional, not required).
+
+**Results read from runs/ (best = final step in all runs):**
+
+| | GSC (2080 Ti) | Mac (M5 Pro, MPS) |
+|---|---|---|
+| Baseline val bits per byte | 1.34464 | 1.34597 |
+| Per-head MLP val bits per byte | 1.34102 | 1.34063 |
+| Difference | −0.0036 | −0.0053 |
+
+Same model on the two devices: 0.0013 (baseline) and 0.0004 (per-head MLP) bits per byte.
+
+## 2026-12-12 – Noise estimate from metrics.jsonl
+
+**Asked:** Can the variance be estimated from the logged data, e.g. the late part of a run?
+
+**Agent analysed** (script run on the metrics files, not saved in the repository): both
+runs use identical batches (`batch()` draws from a separate torch.Generator seeded with
+config["seed"]), so per-step train-loss differences are a paired comparison on nearly
+unseen data (≈1.1 epochs).
+Last 5k–10k steps:
+- noise of one batch loss: sd 0.064 nats;
+- correlation between the two runs' per-step losses: 0.997;
+- sd of the per-step difference: 0.006 nats;
+- mean difference: 0.0084 nats per token (GSC) and 0.0125 (Mac), standard error ≈ 0.0001
+  (block averaging, negligible autocorrelation).
+
+Converted with tokens/bytes/ln 2 = 0.413, that gives 0.0035 and 0.0052 bits per byte,
+which matches the validation differences 0.0036 and 0.0053.
+Scaled to the validation size (≈275 batches, approximate), the standard error is ≈ 1.6e-3
+bits per byte for one model alone, ≈ 2.3e-3 for an unpaired difference, and ≈ 1.5e-4 for
+the paired difference.
+Not covered: seed-to-seed variation. The device differences (0.0004–0.0013 bits per byte)
+indicate training variation larger than the paired standard error, but smaller than the
+effect.
+
+## 2026-12-12 – Report
+
+**Section "Training and validation data":** the agent checked all numbers against
+split.json, final/meta.json and tokenizer-meta.json:
+- 11,074 documents / 32 MiB tokenizer sample;
+- 456,968,855 training / 4,507,188 validation tokens;
+- meta.json counts the initial end token, while metrics.jsonl reports 4,507,187 scored
+  tokens.
+
+It suggested wording: the paired difference is enabled by the shared validation
+documents, which links it to why 1 % suffices; "allows to interpret" → "allows … to be
+interpreted"; a two-sentence variant of the justification. **Decided:** numbers stay in
+the data section, the precision argument is kept, and the seed caveat stays.
+
+**Consistency checks (three rounds, no file changes by the agent):**
+- Verified against runs/ and the code:
+  - parameter counts 27,795,968 / 28,844,544 (+1,048,576, +3.8 %, 131,072 per block);
+  - all losses, bits per byte and differences;
+  - initial validation loss 8.4175 in all four runs;
+  - best = final step;
+  - clipped updates 89/88 (GSC) and 90/90 (Mac);
+  - runtimes;
+  - AdamW betas and cosine decay to 0.1 × peak;
+  - W1 drawn after the baseline weights.
+- Issues found and fixed:
+  - 3 pages;
+  - a wrong figure reference;
+  - a conclusion stronger than the seed caveat allows ("statistically significant") →
+    "very likely better for this setup; seed variation was not measured";
+  - the agent-use statement (the idea was mine; the residual form, zero initialisation,
+    expansion factor and the Qiu et al. reference came from the chat) → added;
+  - runtime overhead per device (2.1 % GSC, 6.1 % Mac);
+  - the 2k–4k wording;
+  - which pair is on Hugging Face (GSC);
+  - units, typos, consistent names (modified model: "ablation"; Mac runs: "MacBook").
+
+**Layout (to reach two pages without changing content):** compact title block using
+KOMA fonts (`\usekomafont{title}`, one size above the section headings); the agent also
+suggested margins and spacing via KOMA commands (`\RedeclareSectionCommand`,
+`\setkomafont`), a compact bibliography, and figures side by side. Result: 2 pages.
+
+**Final check against assignment.md / submission.md:** the report contents are complete.
+Repository to-dos found:
+- the report folder, a1-receipt.json, comparison PNGs and plot_difference.py were
+  untracked;
+- README.md and agent-log.md were uncommitted;
+- the README report path was a placeholder.
+
+Note: the report says "ablation", while the README, the tests and the Hugging Face folders
+say "variant" (the folder name comes from the submission script).
